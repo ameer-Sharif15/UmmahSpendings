@@ -1,0 +1,428 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
+import {
+  Plus,
+  Loader2,
+  CheckCircle2,
+  Clock,
+  Pencil,
+  Trash2,
+  ArrowRight,
+  AlertCircle,
+  Receipt,
+  Calendar,
+} from "lucide-react";
+import type { ExpenseDTO, ExpenseTotals } from "@/models/Expense";
+import {
+  formatNaira,
+  formatTimeShort,
+  formatTodayHeading,
+} from "@/lib/format";
+import { EditExpenseModal } from "@/components/EditExpenseModal";
+
+const EMPTY_TOTALS: ExpenseTotals = {
+  today: 0,
+  todayCount: 0,
+  week: 0,
+  weekCount: 0,
+  month: 0,
+  monthCount: 0,
+  all: 0,
+  allCount: 0,
+};
+
+export function TodayDashboard() {
+  const [expenses, setExpenses] = useState<ExpenseDTO[]>([]);
+  const [totals, setTotals] = useState<ExpenseTotals>(EMPTY_TOTALS);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Quick-add form state (date is stamped automatically on submit!)
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Edit / Delete state
+  const [editingExpense, setEditingExpense] = useState<ExpenseDTO | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const fetchTodayData = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/expenses?period=today", {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoadError(data.error || "Failed to load expenses.");
+        return;
+      }
+      setExpenses(data.expenses || []);
+      setTotals(data.totals || EMPTY_TOTALS);
+    } catch {
+      setLoadError("Network error while loading expenses.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTodayData();
+  }, [fetchTodayData]);
+
+  async function handleRecordExpense(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    setSuccessMessage(null);
+
+    const trimmedName = name.trim();
+    const numericAmount = Number(amount.replace(/,/g, ""));
+
+    if (!trimmedName) {
+      setFormError("Please enter what you spent on.");
+      return;
+    }
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setFormError("Please enter a valid amount greater than 0.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmedName,
+          amount: numericAmount,
+          note: note.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFormError(data.error || "Could not record expense.");
+        return;
+      }
+
+      setName("");
+      setAmount("");
+      setNote("");
+      setSuccessMessage(`Saved ${trimmedName} (${formatNaira(numericAmount)})`);
+      await fetchTodayData();
+
+      // Clear toast after 3 seconds
+      setTimeout(() => {
+        setSuccessMessage((prev) =>
+          prev?.includes(trimmedName) ? null : prev
+        );
+      }, 3000);
+    } catch {
+      setFormError("Network error while saving expense.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDelete(item: ExpenseDTO) {
+    const confirmed = window.confirm(
+      `Delete "${item.name}" (${formatNaira(item.amount)})?`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(item._id);
+    try {
+      const res = await fetch(`/api/expenses/${item._id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        await fetchTodayData();
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* HERO: Total Spending of the Day */}
+      <section className="rounded-3xl bg-gradient-to-br from-emerald-800 via-emerald-800 to-emerald-950 text-white p-5 sm:p-6 shadow-lg shadow-emerald-950/15 relative overflow-hidden">
+        <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-amber-400/10 pointer-events-none" />
+        <div className="absolute -right-2 bottom-0 w-24 h-24 rounded-full bg-emerald-500/10 pointer-events-none" />
+
+        <div className="relative">
+          <div className="flex items-center justify-between gap-2 text-emerald-200 text-xs font-medium">
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-amber-300" />
+              {formatTodayHeading()}
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[11px] font-semibold">
+              {totals.todayCount}{" "}
+              {totals.todayCount === 1 ? "item" : "items"} today
+            </span>
+          </div>
+
+          <p className="text-emerald-100 text-sm font-medium mt-3">
+            Total Spent Today
+          </p>
+          <div className="text-4xl sm:text-5xl font-extrabold tracking-tight mt-0.5">
+            {loading ? (
+              <span className="inline-block h-10 w-40 rounded-lg bg-white/15 animate-pulse align-middle" />
+            ) : (
+              formatNaira(totals.today)
+            )}
+          </div>
+
+          {/* Quick mini summary footer */}
+          <div className="mt-4 pt-3.5 border-t border-white/15 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-4 text-emerald-100">
+              <div>
+                <span className="text-emerald-300/90">This Week: </span>
+                <span className="font-bold text-white">
+                  {formatNaira(totals.week)}
+                </span>
+              </div>
+              <div className="hidden xs:block sm:block">
+                <span className="text-emerald-300/90">This Month: </span>
+                <span className="font-bold text-white">
+                  {formatNaira(totals.month)}
+                </span>
+              </div>
+            </div>
+
+            <Link
+              href="/history"
+              className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold shrink-0"
+            >
+              History & PDF
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Database / Network Error Banner */}
+      {loadError && (
+        <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex items-start gap-3 text-sm text-red-800">
+          <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Unable to connect to database</p>
+            <p className="text-red-700 text-xs mt-0.5">{loadError}</p>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK RECORD EXPENSE FORM */}
+      <section className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-5">
+        <div className="flex items-center justify-between mb-3.5">
+          <h2 className="text-base font-bold text-slate-900">
+            Record New Expense
+          </h2>
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+            <Clock className="w-3 h-3" />
+            Auto date on submit
+          </span>
+        </div>
+
+        <form onSubmit={handleRecordExpense} className="space-y-3.5">
+          {formError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-700 font-medium">
+              {formError}
+            </div>
+          )}
+
+          {successMessage && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm text-emerald-800 font-medium flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              {successMessage}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="expense-name"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+              >
+                Expense Name *
+              </label>
+              <input
+                ref={nameInputRef}
+                id="expense-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g., Lunch, Handout, Shuttle"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 outline-none"
+                required
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="expense-amount"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+              >
+                Amount (₦) *
+              </label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 font-bold">
+                  ₦
+                </span>
+                <input
+                  id="expense-amount"
+                  type="text"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="1500"
+                  className="w-full rounded-xl border border-slate-300 pl-8 pr-3.5 py-3 text-slate-900 font-semibold placeholder:text-slate-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 outline-none"
+                  required
+                />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="expense-note"
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+            >
+              Note <span className="text-slate-400 font-normal">(optional)</span>
+            </label>
+            <input
+              id="expense-note"
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Short note or detail..."
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-bold text-base shadow-md shadow-emerald-900/10 flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                Saving...
+              </>
+            ) : (
+              <>
+                <Plus className="w-5 h-5" />
+                Record Expense
+              </>
+            )}
+          </button>
+        </form>
+      </section>
+
+      {/* TODAY'S RECORDED EXPENSES */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-600">
+            Today&apos;s Expenses
+          </h3>
+          {expenses.length > 0 && (
+            <span className="text-xs font-semibold text-emerald-800">
+              {formatNaira(totals.today)}
+            </span>
+          )}
+        </div>
+
+        {loading ? (
+          <div className="space-y-2.5">
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="h-18 rounded-2xl bg-white border border-slate-200/70 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : expenses.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-8 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-3">
+              <Receipt className="w-6 h-6" />
+            </div>
+            <p className="font-semibold text-slate-800">
+              No expenses recorded today yet
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Fill in the name &amp; amount above and tap Record Expense.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {expenses.map((item) => (
+              <article
+                key={item._id}
+                className="bg-white rounded-2xl border border-slate-200/80 px-4 py-3.5 shadow-xs flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-slate-900 text-sm sm:text-base truncate">
+                    {item.name}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5">
+                    <span>{formatTimeShort(item.date)}</span>
+                    {item.note && (
+                      <>
+                        <span>•</span>
+                        <span className="truncate max-w-[220px] sm:max-w-xs text-slate-600">
+                          {item.note}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-bold text-emerald-800 text-sm sm:text-base mr-1">
+                    {formatNaira(item.amount)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingExpense(item)}
+                    className="p-2 rounded-xl text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                    aria-label={`Edit ${item.name}`}
+                    title="Edit"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(item)}
+                    disabled={deletingId === item._id}
+                    className="p-2 rounded-xl text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                    aria-label={`Delete ${item.name}`}
+                    title="Delete"
+                  >
+                    {deletingId === item._id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <EditExpenseModal
+        expense={editingExpense}
+        onClose={() => setEditingExpense(null)}
+        onSaved={fetchTodayData}
+      />
+    </div>
+  );
+}

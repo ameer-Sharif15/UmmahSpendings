@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f4f8f6;
+  --foreground: #0f172a;
+}
+
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent iOS zoom on input focus */
+input,
+textarea,
+select {
+  font-size: 16px;
+}
