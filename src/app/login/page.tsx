@@ -60,10 +60,10 @@ export default function LoginPage() {
             <GraduationCap className="w-9 h-9 text-amber-300" />
           </div>
           <h1 className="text-2xl font-extrabold text-white tracking-tight">
-            UmmahSpendings
+            UMMAH CBT Spendings
           </h1>
           <p className="text-emerald-200 text-sm mt-1">
-            Ummah University Expense Tracker
+            Expense Tracker
           </p>
         </div>
 

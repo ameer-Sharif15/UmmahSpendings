@@ -8,13 +8,13 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "UmmahSpendings — Ummah University Expense Tracker",
+  title: "UMMAH CBT Spendings — Expense Tracker",
   description:
-    "Simple, fast, mobile-friendly expense tracker for Ummah University of Nigeria (ummahuniversity.edu.ng).",
+    "Simple, fast, mobile-friendly expense tracker for UMMAH CBT Spendings (ummahuniversity.edu.ng).",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "UmmahSpendings",
+    title: "UMMAH CBT Spendings",
   },
 };
 

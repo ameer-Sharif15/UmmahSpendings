@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   FileDown,
   Search,
@@ -11,6 +11,7 @@ import {
   Receipt,
   X,
   RefreshCw,
+  ChevronDown,
 } from "lucide-react";
 import type { ExpenseDTO } from "@/models/Expense";
 import {
@@ -31,11 +32,15 @@ import {
 } from "@/lib/expenseCache";
 import { generateExpensesPdfReport } from "@/lib/pdf";
 import { EditExpenseModal } from "@/components/EditExpenseModal";
+import { PaginationControls } from "@/components/PaginationControls";
+
+const PAGE_SIZE = 8;
 
 const PERIOD_OPTIONS: {
   key: HistoryPeriod;
   label: string;
 }[] = [
+  { key: "today", label: "Today" },
   { key: "week", label: "This Week" },
   { key: "month", label: "This Month" },
   { key: "all", label: "All Time" },
@@ -52,6 +57,10 @@ export function HistoryDashboard() {
 
   const [editingExpense, setEditingExpense] = useState<ExpenseDTO | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pdfMenuOpen, setPdfMenuOpen] = useState(false);
+
+  const pdfMenuRef = useRef<HTMLDivElement>(null);
 
   const totals = useMemo(
     () => computeExpenseTotals(allExpenses),
@@ -62,6 +71,50 @@ export function HistoryDashboard() {
     () => filterExpensesLocally(allExpenses, period, searchQuery),
     [allExpenses, period, searchQuery]
   );
+
+  const totalPages = Math.max(1, Math.ceil(expenses.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [period, searchQuery]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  useEffect(() => {
+    if (!pdfMenuOpen) return;
+
+    function handleClickOutside(event: MouseEvent) {
+      if (
+        pdfMenuRef.current &&
+        !pdfMenuRef.current.contains(event.target as Node)
+      ) {
+        setPdfMenuOpen(false);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setPdfMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [pdfMenuOpen]);
+
+  const paginatedExpenses = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return expenses.slice(start, start + PAGE_SIZE);
+  }, [expenses, safePage]);
 
   const syncHistory = useCallback(async (force: boolean = false) => {
     setError(null);
@@ -103,14 +156,14 @@ export function HistoryDashboard() {
     [expenses]
   );
 
-  // Group expenses by day (Africa/Lagos) with daily subtotal
+  // Group current page's expenses by day (Africa/Lagos) with daily subtotal
   const groupedExpenses = useMemo(() => {
     const map = new Map<
       string,
       { label: string; total: number; items: ExpenseDTO[] }
     >();
 
-    for (const item of expenses) {
+    for (const item of paginatedExpenses) {
       const key = getLagosDateKey(item.date);
       const existing = map.get(key);
       if (existing) {
@@ -129,15 +182,23 @@ export function HistoryDashboard() {
       key,
       ...group,
     }));
-  }, [expenses]);
+  }, [paginatedExpenses]);
 
-  function handleGeneratePdf() {
+  function handleGeneratePdf(targetPeriod: HistoryPeriod) {
+    setPdfMenuOpen(false);
     setExportingPdf(true);
     try {
+      const activeSearch =
+        targetPeriod === period ? searchQuery.trim() : "";
+      const reportExpenses = filterExpensesLocally(
+        allExpenses,
+        targetPeriod,
+        activeSearch
+      );
       generateExpensesPdfReport({
-        expenses,
-        period,
-        searchQuery: searchQuery.trim(),
+        expenses: reportExpenses,
+        period: targetPeriod,
+        searchQuery: activeSearch,
       });
     } finally {
       setTimeout(() => setExportingPdf(false), 300);
@@ -174,6 +235,9 @@ export function HistoryDashboard() {
   }
 
   function getCardValues(key: HistoryPeriod) {
+    if (key === "today") {
+      return { total: totals.today, count: totals.todayCount };
+    }
     if (key === "week") {
       return { total: totals.week, count: totals.weekCount };
     }
@@ -184,11 +248,13 @@ export function HistoryDashboard() {
   }
 
   const activePeriodLabel =
-    period === "week"
-      ? "This Week"
-      : period === "month"
-        ? "This Month"
-        : "All Time";
+    period === "today"
+      ? "Today"
+      : period === "week"
+        ? "This Week"
+        : period === "month"
+          ? "This Month"
+          : "All Time";
 
   return (
     <div className="space-y-5">
@@ -217,24 +283,70 @@ export function HistoryDashboard() {
             <span className="sm:hidden">Sync</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleGeneratePdf}
-            disabled={loading || exportingPdf}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-bold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-          >
-            {exportingPdf ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <FileDown className="w-4 h-4" />
+          <div className="relative flex-1 sm:flex-none" ref={pdfMenuRef}>
+            <button
+              type="button"
+              onClick={() => setPdfMenuOpen((prev) => !prev)}
+              disabled={loading || exportingPdf}
+              aria-expanded={pdfMenuOpen}
+              aria-haspopup="menu"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-bold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileDown className="w-4 h-4" />
+              )}
+              <span>Download PDF Report</span>
+              <ChevronDown
+                className={`w-4 h-4 transition-transform ${
+                  pdfMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {pdfMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl py-1.5 z-40"
+              >
+                <div className="px-3.5 py-2 border-b border-slate-100">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Choose Report Period
+                  </p>
+                </div>
+                {PERIOD_OPTIONS.map((opt) => {
+                  const { total, count } = getCardValues(opt.key);
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleGeneratePdf(opt.key)}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">
+                          {opt.label}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {count} {count === 1 ? "entry" : "entries"}
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold text-emerald-800">
+                        {formatNaira(total)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
-            Generate PDF Report ({activePeriodLabel})
-          </button>
+          </div>
         </div>
       </div>
 
-      {/* Period Summary Cards: This Week | This Month | All Time */}
-      <section className="grid grid-cols-3 gap-2.5 sm:gap-3">
+      {/* Period Summary Cards: Today | This Week | This Month | All Time */}
+      <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
         {PERIOD_OPTIONS.map((opt) => {
           const isActive = period === opt.key;
           const { total, count } = getCardValues(opt.key);
@@ -420,6 +532,13 @@ export function HistoryDashboard() {
               </div>
             </div>
           ))}
+
+          <PaginationControls
+            currentPage={safePage}
+            totalItems={expenses.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setCurrentPage}
+          />
         </div>
       )}
 

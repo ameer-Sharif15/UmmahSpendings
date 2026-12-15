@@ -47,7 +47,7 @@ export function AppShell({ children }: AppShellProps) {
             </div>
             <div className="leading-tight truncate">
               <div className="font-bold text-sm sm:text-base tracking-tight truncate">
-                UmmahSpendings
+                UMMAH CBT Spendings
               </div>
               <div className="text-[11px] text-emerald-200 truncate">
                 Ummah University

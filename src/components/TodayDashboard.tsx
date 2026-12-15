@@ -14,6 +14,7 @@ import {
   Receipt,
   Calendar,
   RefreshCw,
+  FileDown,
 } from "lucide-react";
 import type { ExpenseDTO } from "@/models/Expense";
 import {
@@ -30,7 +31,11 @@ import {
   syncExpensesFromBackend,
   upsertCachedExpense,
 } from "@/lib/expenseCache";
+import { generateExpensesPdfReport } from "@/lib/pdf";
 import { EditExpenseModal } from "@/components/EditExpenseModal";
+import { PaginationControls } from "@/components/PaginationControls";
+
+const PAGE_SIZE = 8;
 
 export function TodayDashboard() {
   const [allExpenses, setAllExpenses] = useState<ExpenseDTO[]>([]);
@@ -46,9 +51,11 @@ export function TodayDashboard() {
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Edit / Delete state
+  // Edit / Delete / Pagination / PDF state
   const [editingExpense, setEditingExpense] = useState<ExpenseDTO | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -61,6 +68,20 @@ export function TodayDashboard() {
     () => filterExpensesLocally(allExpenses, "today"),
     [allExpenses]
   );
+
+  const totalPages = Math.max(1, Math.ceil(expenses.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const paginatedExpenses = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return expenses.slice(start, start + PAGE_SIZE);
+  }, [expenses, safePage]);
 
   const syncData = useCallback(async (force: boolean = false) => {
     setLoadError(null);
@@ -133,6 +154,7 @@ export function TodayDashboard() {
 
       if (data.expense) {
         setAllExpenses(upsertCachedExpense(data.expense));
+        setCurrentPage(1);
       }
 
       setName("");
@@ -185,6 +207,18 @@ export function TodayDashboard() {
 
   function handleExpenseUpdated(updated: ExpenseDTO) {
     setAllExpenses(upsertCachedExpense(updated));
+  }
+
+  function handleDownloadTodayPdf() {
+    setExportingPdf(true);
+    try {
+      generateExpensesPdfReport({
+        expenses,
+        period: "today",
+      });
+    } finally {
+      setTimeout(() => setExportingPdf(false), 300);
+    }
   }
 
   return (
@@ -390,15 +424,31 @@ export function TodayDashboard() {
 
       {/* TODAY'S RECORDED EXPENSES */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between px-1">
+        <div className="flex items-center justify-between gap-2 px-1">
           <h3 className="text-sm font-bold uppercase tracking-wider text-slate-600">
             Today&apos;s Expenses
           </h3>
-          {expenses.length > 0 && (
-            <span className="text-xs font-semibold text-emerald-800">
-              {formatNaira(totals.today)}
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {expenses.length > 0 && (
+              <span className="text-xs font-semibold text-emerald-800">
+                {formatNaira(totals.today)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleDownloadTodayPdf}
+              disabled={loading || exportingPdf}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+              title="Download Today's PDF report"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span>Today&apos;s PDF</span>
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -424,7 +474,7 @@ export function TodayDashboard() {
           </div>
         ) : (
           <div className="space-y-2.5">
-            {expenses.map((item) => (
+            {paginatedExpenses.map((item) => (
               <article
                 key={item._id}
                 className="bg-white rounded-2xl border border-slate-200/80 px-4 py-3.5 shadow-xs flex items-center justify-between gap-3"
@@ -476,6 +526,13 @@ export function TodayDashboard() {
                 </div>
               </article>
             ))}
+
+            <PaginationControls
+              currentPage={safePage}
+              totalItems={expenses.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={setCurrentPage}
+            />
           </div>
         )}
       </section>

@@ -45,11 +45,11 @@ export function generateExpensesPdfReport(options: {
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(18);
-  doc.text("UMMAH UNIVERSITY — EXPENSE REPORT", 40, 38);
+  doc.text("UMMAH CBT SPENDINGS — EXPENSE REPORT", 40, 38);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.text("UmmahSpendings  |  https://ummahuniversity.edu.ng", 40, 58);
+  doc.text("UMMAH CBT Spendings  |  https://ummahuniversity.edu.ng", 40, 58);
   doc.text(
     `Generated: ${formatDateShort(generatedAt)} at ${formatTimeShort(generatedAt)} (WAT)`,
     40,
@@ -149,7 +149,7 @@ export function generateExpensesPdfReport(options: {
       doc.setFontSize(8.5);
       doc.setTextColor(107, 114, 128);
       doc.text(
-        `UmmahSpendings • Ummah University of Nigeria`,
+        `UMMAH CBT Spendings • Ummah University of Nigeria`,
         40,
         pageHeight - 20
       );
@@ -163,6 +163,11 @@ export function generateExpensesPdfReport(options: {
   });
 
   const dateSlug = getLagosDateKey(generatedAt);
-  const periodSlug = period === "all" ? "all-time" : `this-${period}`;
-  doc.save(`ummah-expenses-${periodSlug}-${dateSlug}.pdf`);
+  const periodSlug =
+    period === "today"
+      ? "today"
+      : period === "all"
+        ? "all-time"
+        : `this-${period}`;
+  doc.save(`ummah-cbt-spendings-${periodSlug}-${dateSlug}.pdf`);
 }
