@@ -10,6 +10,7 @@ import {
   PlusCircle,
   Loader2,
 } from "lucide-react";
+import { clearExpenseCache } from "@/lib/expenseCache";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -24,6 +25,7 @@ export function AppShell({ children }: AppShellProps) {
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
+      clearExpenseCache();
       router.push("/login");
       router.refresh();
     } finally {

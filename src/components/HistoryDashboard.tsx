@@ -10,28 +10,27 @@ import {
   AlertCircle,
   Receipt,
   X,
+  RefreshCw,
 } from "lucide-react";
-import type { ExpenseDTO, ExpenseTotals } from "@/models/Expense";
+import type { ExpenseDTO } from "@/models/Expense";
 import {
+  computeExpenseTotals,
   formatDateGroupLabel,
   formatNaira,
   formatTimeShort,
   getLagosDateKey,
   type HistoryPeriod,
 } from "@/lib/format";
+import {
+  fetchWithTimeout,
+  filterExpensesLocally,
+  readCachedExpenses,
+  removeCachedExpense,
+  syncExpensesFromBackend,
+  upsertCachedExpense,
+} from "@/lib/expenseCache";
 import { generateExpensesPdfReport } from "@/lib/pdf";
 import { EditExpenseModal } from "@/components/EditExpenseModal";
-
-const EMPTY_TOTALS: ExpenseTotals = {
-  today: 0,
-  todayCount: 0,
-  week: 0,
-  weekCount: 0,
-  month: 0,
-  monthCount: 0,
-  all: 0,
-  allCount: 0,
-};
 
 const PERIOD_OPTIONS: {
   key: HistoryPeriod;
@@ -45,51 +44,59 @@ const PERIOD_OPTIONS: {
 export function HistoryDashboard() {
   const [period, setPeriod] = useState<HistoryPeriod>("month");
   const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [expenses, setExpenses] = useState<ExpenseDTO[]>([]);
-  const [totals, setTotals] = useState<ExpenseTotals>(EMPTY_TOTALS);
+  const [allExpenses, setAllExpenses] = useState<ExpenseDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const [editingExpense, setEditingExpense] = useState<ExpenseDTO | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQuery(searchQuery.trim());
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+  const totals = useMemo(
+    () => computeExpenseTotals(allExpenses),
+    [allExpenses]
+  );
 
-  const fetchHistory = useCallback(async () => {
-    setLoading(true);
+  const expenses = useMemo(
+    () => filterExpensesLocally(allExpenses, period, searchQuery),
+    [allExpenses, period, searchQuery]
+  );
+
+  const syncHistory = useCallback(async (force: boolean = false) => {
     setError(null);
+    if (force) {
+      setSyncing(true);
+    }
+
     try {
-      const params = new URLSearchParams({ period });
-      if (debouncedQuery) {
-        params.set("q", debouncedQuery);
-      }
-      const res = await fetch(`/api/expenses?${params.toString()}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to load expense history.");
-        return;
-      }
-      setExpenses(data.expenses || []);
-      setTotals(data.totals || EMPTY_TOTALS);
-    } catch {
-      setError("Network error while loading history.");
+      const fresh = await syncExpensesFromBackend({ force });
+      setAllExpenses(fresh);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while loading history."
+      );
     } finally {
       setLoading(false);
+      setSyncing(false);
     }
-  }, [period, debouncedQuery]);
+  }, []);
 
   useEffect(() => {
-    fetchHistory();
-  }, [fetchHistory]);
+    const cached = readCachedExpenses();
+    if (cached) {
+      setAllExpenses(cached.expenses);
+      setLoading(false);
+      if (!cached.isFresh) {
+        void syncHistory(false);
+      }
+      return;
+    }
+
+    void syncHistory(false);
+  }, [syncHistory]);
 
   const activeListTotal = useMemo(
     () => expenses.reduce((sum, item) => sum + item.amount, 0),
@@ -130,7 +137,7 @@ export function HistoryDashboard() {
       generateExpensesPdfReport({
         expenses,
         period,
-        searchQuery: debouncedQuery,
+        searchQuery: searchQuery.trim(),
       });
     } finally {
       setTimeout(() => setExportingPdf(false), 300);
@@ -145,15 +152,25 @@ export function HistoryDashboard() {
 
     setDeletingId(item._id);
     try {
-      const res = await fetch(`/api/expenses/${item._id}`, {
+      const res = await fetchWithTimeout(`/api/expenses/${item._id}`, {
         method: "DELETE",
       });
       if (res.ok) {
-        await fetchHistory();
+        setAllExpenses(removeCachedExpense(item._id));
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while deleting expense."
+      );
     } finally {
       setDeletingId(null);
     }
+  }
+
+  function handleExpenseUpdated(updated: ExpenseDTO) {
+    setAllExpenses(upsertCachedExpense(updated));
   }
 
   function getCardValues(key: HistoryPeriod) {
@@ -186,19 +203,34 @@ export function HistoryDashboard() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleGeneratePdf}
-          disabled={loading || exportingPdf}
-          className="inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-bold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-        >
-          {exportingPdf ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <FileDown className="w-4 h-4" />
-          )}
-          Generate PDF Report ({activePeriodLabel})
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void syncHistory(true)}
+            disabled={syncing}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-3 sm:py-2.5 rounded-xl bg-white border border-slate-200 hover:border-emerald-300 text-slate-700 font-semibold text-sm shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+            title="Refresh from server"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`}
+            />
+            <span className="sm:hidden">Sync</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleGeneratePdf}
+            disabled={loading || exportingPdf}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-bold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {exportingPdf ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FileDown className="w-4 h-4" />
+            )}
+            Generate PDF Report ({activePeriodLabel})
+          </button>
+        </div>
       </div>
 
       {/* Period Summary Cards: This Week | This Month | All Time */}
@@ -276,12 +308,22 @@ export function HistoryDashboard() {
 
       {/* Error State */}
       {error && (
-        <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex items-start gap-3 text-sm text-red-800">
-          <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold">Could not load history</p>
-            <p className="text-red-700 text-xs mt-0.5">{error}</p>
+        <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex items-start justify-between gap-3 text-sm text-red-800">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Could not sync history</p>
+              <p className="text-red-700 text-xs mt-0.5">{error}</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void syncHistory(true)}
+            disabled={syncing}
+            className="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {syncing ? "Retrying..." : "Retry"}
+          </button>
         </div>
       )}
 
@@ -304,8 +346,8 @@ export function HistoryDashboard() {
             No expenses found for {activePeriodLabel.toLowerCase()}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            {debouncedQuery
-              ? `No entries matched "${debouncedQuery}".`
+            {searchQuery.trim()
+              ? `No entries matched "${searchQuery.trim()}".`
               : "Expenses you record will appear here grouped by date."}
           </p>
         </div>
@@ -384,7 +426,7 @@ export function HistoryDashboard() {
       <EditExpenseModal
         expense={editingExpense}
         onClose={() => setEditingExpense(null)}
-        onSaved={fetchHistory}
+        onSaved={handleExpenseUpdated}
       />
     </div>
   );

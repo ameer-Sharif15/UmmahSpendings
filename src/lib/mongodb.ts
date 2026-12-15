@@ -55,8 +55,13 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
     );
   }
 
-  if (cached.conn) {
+  if (cached.conn && cached.conn.connection.readyState === 1) {
     return cached.conn;
+  }
+
+  if (cached.conn && cached.conn.connection.readyState !== 1) {
+    cached.conn = null;
+    cached.promise = null;
   }
 
   if (!cached.promise) {
@@ -70,7 +75,10 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
 
     const connectOptions = {
       bufferCommands: false,
-      maxPoolSize: 10,
+      maxPoolSize: 5,
+      serverSelectionTimeoutMS: 12000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 15000,
     };
 
     cached.promise = mongoose

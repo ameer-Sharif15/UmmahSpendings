@@ -4,11 +4,12 @@ import { useState, useEffect } from "react";
 import { X, Loader2, Save } from "lucide-react";
 import type { ExpenseDTO } from "@/models/Expense";
 import { formatDateShort, formatTimeShort } from "@/lib/format";
+import { fetchWithTimeout } from "@/lib/expenseCache";
 
 interface EditExpenseModalProps {
   expense: ExpenseDTO | null;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (updated: ExpenseDTO) => void;
 }
 
 export function EditExpenseModal({
@@ -50,7 +51,7 @@ export function EditExpenseModal({
 
     setSaving(true);
     try {
-      const res = await fetch(`/api/expenses/${expense._id}`, {
+      const res = await fetchWithTimeout(`/api/expenses/${expense._id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -59,15 +60,21 @@ export function EditExpenseModal({
           note: note.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Could not update expense.");
         return;
       }
-      onSaved();
+      if (data.expense) {
+        onSaved(data.expense);
+      }
       onClose();
-    } catch {
-      setError("Network error while updating expense.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while updating expense."
+      );
     } finally {
       setSaving(false);
     }

@@ -3,7 +3,11 @@ import { z } from "zod";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Expense, type ExpenseDTO, type ExpenseTotals } from "@/models/Expense";
 import { getServerSession } from "@/lib/session";
-import { getLagosPeriodBounds, type HistoryPeriod } from "@/lib/format";
+import {
+  computeExpenseTotals,
+  getLagosPeriodBounds,
+  type HistoryPeriod,
+} from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -73,6 +77,21 @@ export async function GET(request: NextRequest) {
     const { todayStart, todayEnd, weekStart, monthStart } =
       getLagosPeriodBounds();
 
+    const projection = "name amount date note createdAt updatedAt";
+
+    // Fast path: when fetching all expenses without a search filter, run a single
+    // lean query and compute totals in memory instead of running a second aggregation.
+    if (period === "all" && !query) {
+      const docs = await Expense.find({})
+        .select(projection)
+        .sort({ date: -1, createdAt: -1 })
+        .lean();
+
+      const totals: ExpenseTotals = computeExpenseTotals(docs);
+      const expenses = docs.map((doc) => serializeExpense(doc));
+      return NextResponse.json({ expenses, totals });
+    }
+
     const filter: Record<string, unknown> = {};
     if (period === "today") {
       filter.date = { $gte: todayStart, $lte: todayEnd };
@@ -88,7 +107,10 @@ export async function GET(request: NextRequest) {
     }
 
     const [docs, aggResult] = await Promise.all([
-      Expense.find(filter).sort({ date: -1, createdAt: -1 }).lean(),
+      Expense.find(filter)
+        .select(projection)
+        .sort({ date: -1, createdAt: -1 })
+        .lean(),
       Expense.aggregate([
         {
           $group: {

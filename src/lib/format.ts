@@ -37,6 +37,66 @@ export function getLagosPeriodBounds(now: Date = new Date()) {
   return { todayStart, todayEnd, weekStart, monthStart };
 }
 
+export interface ComputedExpenseTotals {
+  today: number;
+  todayCount: number;
+  week: number;
+  weekCount: number;
+  month: number;
+  monthCount: number;
+  all: number;
+  allCount: number;
+}
+
+export function computeExpenseTotals(
+  items: ReadonlyArray<{ amount: number; date: string | Date }>,
+  now: Date = new Date()
+): ComputedExpenseTotals {
+  const { todayStart, todayEnd, weekStart, monthStart } =
+    getLagosPeriodBounds(now);
+  const todayStartMs = todayStart.getTime();
+  const todayEndMs = todayEnd.getTime();
+  const weekStartMs = weekStart.getTime();
+  const monthStartMs = monthStart.getTime();
+
+  const totals: ComputedExpenseTotals = {
+    today: 0,
+    todayCount: 0,
+    week: 0,
+    weekCount: 0,
+    month: 0,
+    monthCount: 0,
+    all: 0,
+    allCount: 0,
+  };
+
+  for (const item of items) {
+    const ms =
+      typeof item.date === "string"
+        ? Date.parse(item.date)
+        : item.date.getTime();
+    const amount = item.amount;
+
+    totals.all += amount;
+    totals.allCount += 1;
+
+    if (ms >= todayStartMs && ms <= todayEndMs) {
+      totals.today += amount;
+      totals.todayCount += 1;
+    }
+    if (ms >= weekStartMs) {
+      totals.week += amount;
+      totals.weekCount += 1;
+    }
+    if (ms >= monthStartMs) {
+      totals.month += amount;
+      totals.monthCount += 1;
+    }
+  }
+
+  return totals;
+}
+
 export function formatNaira(amount: number): string {
   const hasDecimals = Math.abs(amount % 1) > 0.001;
   const formatted = new Intl.NumberFormat("en-NG", {

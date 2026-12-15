@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -13,30 +13,29 @@ import {
   AlertCircle,
   Receipt,
   Calendar,
+  RefreshCw,
 } from "lucide-react";
-import type { ExpenseDTO, ExpenseTotals } from "@/models/Expense";
+import type { ExpenseDTO } from "@/models/Expense";
 import {
+  computeExpenseTotals,
   formatNaira,
   formatTimeShort,
   formatTodayHeading,
 } from "@/lib/format";
+import {
+  fetchWithTimeout,
+  filterExpensesLocally,
+  readCachedExpenses,
+  removeCachedExpense,
+  syncExpensesFromBackend,
+  upsertCachedExpense,
+} from "@/lib/expenseCache";
 import { EditExpenseModal } from "@/components/EditExpenseModal";
 
-const EMPTY_TOTALS: ExpenseTotals = {
-  today: 0,
-  todayCount: 0,
-  week: 0,
-  weekCount: 0,
-  month: 0,
-  monthCount: 0,
-  all: 0,
-  allCount: 0,
-};
-
 export function TodayDashboard() {
-  const [expenses, setExpenses] = useState<ExpenseDTO[]>([]);
-  const [totals, setTotals] = useState<ExpenseTotals>(EMPTY_TOTALS);
+  const [allExpenses, setAllExpenses] = useState<ExpenseDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Quick-add form state (date is stamped automatically on submit!)
@@ -53,29 +52,50 @@ export function TodayDashboard() {
 
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchTodayData = useCallback(async () => {
+  const totals = useMemo(
+    () => computeExpenseTotals(allExpenses),
+    [allExpenses]
+  );
+
+  const expenses = useMemo(
+    () => filterExpensesLocally(allExpenses, "today"),
+    [allExpenses]
+  );
+
+  const syncData = useCallback(async (force: boolean = false) => {
     setLoadError(null);
+    if (force) {
+      setSyncing(true);
+    }
+
     try {
-      const res = await fetch("/api/expenses?period=today", {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setLoadError(data.error || "Failed to load expenses.");
-        return;
-      }
-      setExpenses(data.expenses || []);
-      setTotals(data.totals || EMPTY_TOTALS);
-    } catch {
-      setLoadError("Network error while loading expenses.");
+      const fresh = await syncExpensesFromBackend({ force });
+      setAllExpenses(fresh);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Network error while loading expenses."
+      );
     } finally {
       setLoading(false);
+      setSyncing(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchTodayData();
-  }, [fetchTodayData]);
+    const cached = readCachedExpenses();
+    if (cached) {
+      setAllExpenses(cached.expenses);
+      setLoading(false);
+      if (!cached.isFresh) {
+        void syncData(false);
+      }
+      return;
+    }
+
+    void syncData(false);
+  }, [syncData]);
 
   async function handleRecordExpense(e: React.FormEvent) {
     e.preventDefault();
@@ -96,7 +116,7 @@ export function TodayDashboard() {
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/expenses", {
+      const res = await fetchWithTimeout("/api/expenses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -105,17 +125,21 @@ export function TodayDashboard() {
           note: note.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setFormError(data.error || "Could not record expense.");
         return;
       }
 
+      if (data.expense) {
+        setAllExpenses(upsertCachedExpense(data.expense));
+      }
+
       setName("");
       setAmount("");
       setNote("");
+      setLoadError(null);
       setSuccessMessage(`Saved ${trimmedName} (${formatNaira(numericAmount)})`);
-      await fetchTodayData();
 
       // Clear toast after 3 seconds
       setTimeout(() => {
@@ -123,8 +147,12 @@ export function TodayDashboard() {
           prev?.includes(trimmedName) ? null : prev
         );
       }, 3000);
-    } catch {
-      setFormError("Network error while saving expense.");
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : "Network error while saving expense."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -138,15 +166,25 @@ export function TodayDashboard() {
 
     setDeletingId(item._id);
     try {
-      const res = await fetch(`/api/expenses/${item._id}`, {
+      const res = await fetchWithTimeout(`/api/expenses/${item._id}`, {
         method: "DELETE",
       });
       if (res.ok) {
-        await fetchTodayData();
+        setAllExpenses(removeCachedExpense(item._id));
       }
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Network error while deleting expense."
+      );
     } finally {
       setDeletingId(null);
     }
+  }
+
+  function handleExpenseUpdated(updated: ExpenseDTO) {
+    setAllExpenses(upsertCachedExpense(updated));
   }
 
   return (
@@ -162,10 +200,24 @@ export function TodayDashboard() {
               <Calendar className="w-3.5 h-3.5 text-amber-300" />
               {formatTodayHeading()}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[11px] font-semibold">
-              {totals.todayCount}{" "}
-              {totals.todayCount === 1 ? "item" : "items"} today
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[11px] font-semibold">
+                {totals.todayCount}{" "}
+                {totals.todayCount === 1 ? "item" : "items"} today
+              </span>
+              <button
+                type="button"
+                onClick={() => void syncData(true)}
+                disabled={syncing}
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-emerald-100 transition-colors cursor-pointer disabled:opacity-50"
+                aria-label="Sync with server"
+                title="Refresh from server"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
+                />
+              </button>
+            </div>
           </div>
 
           <p className="text-emerald-100 text-sm font-medium mt-3">
@@ -209,12 +261,22 @@ export function TodayDashboard() {
 
       {/* Database / Network Error Banner */}
       {loadError && (
-        <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex items-start gap-3 text-sm text-red-800">
-          <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold">Unable to connect to database</p>
-            <p className="text-red-700 text-xs mt-0.5">{loadError}</p>
+        <div className="rounded-2xl bg-red-50 border border-red-200 p-4 flex items-start justify-between gap-3 text-sm text-red-800">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Unable to sync with database</p>
+              <p className="text-red-700 text-xs mt-0.5">{loadError}</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void syncData(true)}
+            disabled={syncing}
+            className="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {syncing ? "Retrying..." : "Retry"}
+          </button>
         </div>
       )}
 
@@ -421,7 +483,7 @@ export function TodayDashboard() {
       <EditExpenseModal
         expense={editingExpense}
         onClose={() => setEditingExpense(null)}
-        onSaved={fetchTodayData}
+        onSaved={handleExpenseUpdated}
       />
     </div>
   );
